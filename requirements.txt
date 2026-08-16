@@ -1,0 +1,17 @@
+# --- Phase 1: schemas, models, architecture -----------------------------
+pydantic>=2.7,<3.0
+pydantic-settings>=2.2,<3.0
+
+# --- Phase 2 (installed now, used once app/api and app/services land) ----
+fastapi>=0.111,<1.0
+uvicorn[standard]>=0.29,<1.0
+aiosqlite>=0.20,<1.0          # async SQLite driver
+asyncpg>=0.29,<1.0            # async Postgres driver (optional, centralized server deployments)
+websockets>=12.0,<13.0
+
+# --- Dev / test ------------------------------------------------------------
+pytest>=8.0,<9.0
+pytest-asyncio>=0.23,<1.0
+
+numpy
+pandas

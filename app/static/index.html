@@ -1,0 +1,1161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FRC Telemetry Dashboard</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/uplot@1.6.7/dist/uPlot.min.css" />
+<style>
+  :root {
+    --bg: #0b0f14;
+    --panel: #121821;
+    --border: #1f2937;
+    --text: #e5e7eb;
+    --text-dim: #9ca3af;
+    --ok: #22c55e;
+    --warn: #eab308;
+    --danger: #ef4444;
+    --accent: #38bdf8;
+    --red-alliance: #f87171;
+    --blue-alliance: #60a5fa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+    font-size: 13px;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    padding: 10px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  header h1 {
+    font-size: 14px;
+    font-weight: 600;
+    margin: 0;
+    color: var(--accent);
+    letter-spacing: 0.03em;
+  }
+  .stat {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.3;
+  }
+  .stat-label {
+    color: var(--text-dim);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .stat-value {
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .badge {
+    padding: 3px 8px;
+    border-radius: 3px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+  .badge-ok { background: rgba(34, 197, 94, 0.15); color: var(--ok); border: 1px solid var(--ok); }
+  .badge-danger { background: rgba(239, 68, 68, 0.15); color: var(--danger); border: 1px solid var(--danger); }
+  .badge-warn { background: rgba(234, 179, 8, 0.15); color: var(--warn); border: 1px solid var(--warn); }
+  .badge-dim { background: rgba(156, 163, 175, 0.1); color: var(--text-dim); border: 1px solid var(--border); }
+  main {
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .chart-container {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 8px 12px 12px 12px;
+  }
+  .u-title { color: var(--text) !important; font-size: 12px !important; }
+  .u-label { color: var(--text-dim) !important; }
+
+  /* -------------------------------------------------------------------- */
+  /* Mode toggle + match/team selectors                                   */
+  /* -------------------------------------------------------------------- */
+
+  .mode-toggle {
+    display: flex;
+    align-items: center;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .mode-toggle button {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--text-dim);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    padding: 6px 10px;
+    cursor: pointer;
+  }
+  .mode-toggle button.active {
+    background: var(--accent);
+    color: #05202c;
+  }
+  .mode-toggle button:not(.active):hover {
+    color: var(--text);
+  }
+
+  select, .speed-select {
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font-family: inherit;
+    font-size: 12px;
+    padding: 6px 8px;
+  }
+  select:disabled {
+    color: var(--text-dim);
+    cursor: not-allowed;
+  }
+
+  /* Team select gets a live-updated left border matching the selected
+     robot's alliance color, on top of per-option coloring (see
+     populateTeamSelect()) -- option-level color styling alone is easy to
+     miss at a glance once the dropdown is closed. */
+  #team-select {
+    border-left-width: 3px;
+    border-left-style: solid;
+    border-left-color: var(--border);
+    min-width: 110px;
+  }
+  #team-select.alliance-red { border-left-color: var(--red-alliance); }
+  #team-select.alliance-blue { border-left-color: var(--blue-alliance); }
+
+  /* -------------------------------------------------------------------- */
+  /* Playback transport (historical mode only)                            */
+  /* -------------------------------------------------------------------- */
+
+  #playback-bar {
+    display: none; /* toggled on when mode === 'historical' */
+    align-items: center;
+    gap: 12px;
+    padding: 8px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+  }
+  #playback-bar.visible { display: flex; }
+
+  #play-pause-btn {
+    appearance: none;
+    border: 1px solid var(--accent);
+    background: rgba(56, 189, 248, 0.1);
+    color: var(--accent);
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    font-size: 13px;
+    cursor: pointer;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #play-pause-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  #play-pause-btn:hover:not(:disabled) {
+    background: rgba(56, 189, 248, 0.2);
+  }
+
+  #scrubber {
+    flex: 1;
+    accent-color: var(--accent);
+  }
+  #scrubber:disabled {
+    opacity: 0.4;
+  }
+
+  #scrub-time-label {
+    color: var(--text-dim);
+    font-size: 11px;
+    min-width: 88px;
+    text-align: right;
+  }
+
+  #historical-status {
+    color: var(--text-dim);
+    font-size: 11px;
+    min-width: 140px;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>FRC TELEMETRY // LIVE</h1>
+
+  <div class="mode-toggle" id="mode-toggle">
+    <button id="mode-live-btn" class="active" type="button">LIVE WEBSOCKET</button>
+    <button id="mode-historical-btn" type="button">HISTORICAL PLAYBACK</button>
+  </div>
+
+  <div class="stat">
+    <span class="stat-label">Match</span>
+    <select id="match-select" disabled>
+      <option value="">Select a match&hellip;</option>
+    </select>
+  </div>
+
+  <div class="stat">
+    <span class="stat-label">Team</span>
+    <select id="team-select" disabled>
+      <option value="">--</option>
+    </select>
+  </div>
+
+  <!-- LIVE mode only: up to 6 robots can be streaming into the same
+       /ws/dashboard fan-out at once (a full competition match). This
+       selects which one's ring buffers are currently rendered; every
+       connected robot keeps buffering in the background regardless of
+       which is selected (see liveChannels in the script below), so
+       switching is an instant redraw, not a re-subscribe. -->
+  <div class="stat" id="live-channel-stat">
+    <span class="stat-label">Live Channel</span>
+    <select id="live-channel-select" disabled>
+      <option value="">--</option>
+    </select>
+  </div>
+
+  <div class="stat">
+    <span class="stat-label">Connection</span>
+    <span class="stat-value"><span id="conn-badge" class="badge badge-dim">INIT</span></span>
+  </div>
+
+  <div class="stat">
+    <span class="stat-label">Rx Rate (all channels)</span>
+    <span class="stat-value"><span id="hz-value">0</span> Hz</span>
+  </div>
+
+  <div class="stat">
+    <span class="stat-label">Channels</span>
+    <span class="stat-value"><span id="channels-value">0</span></span>
+  </div>
+
+  <!-- % of the last second spent inside the WS onmessage handler across
+       all channels -- see the comment above onmessageBusyMsThisSecond.
+       This is a stress-test profiling readout, not a normal-operation
+       stat; it stays near 0% at a single robot's 50Hz. -->
+  <div class="stat">
+    <span class="stat-label">Ingest Load</span>
+    <span class="stat-value"><span id="ingest-load-value">0</span>%</span>
+  </div>
+
+  <div class="stat">
+    <span class="stat-label">Match Elapsed</span>
+    <span class="stat-value"><span id="elapsed-value">--</span> s</span>
+  </div>
+
+  <div class="stat">
+    <span class="stat-label">Sequence</span>
+    <span class="stat-value" id="seq-value">--</span>
+  </div>
+
+  <div class="stat">
+    <span class="stat-label">Battery</span>
+    <span class="stat-value"><span id="voltage-value">--</span> V</span>
+  </div>
+
+  <div class="stat">
+    <span class="stat-label">Power State</span>
+    <span class="stat-value"><span id="brownout-badge" class="badge badge-dim">--</span></span>
+  </div>
+</header>
+
+<div id="playback-bar">
+  <button id="play-pause-btn" type="button" disabled>&#9658;</button>
+  <input type="range" id="scrubber" min="0" max="0" value="0" step="1" disabled />
+  <span id="scrub-time-label">--.- / --.- s</span>
+  <select id="speed-select" class="speed-select" disabled>
+    <option value="0.5">0.5x</option>
+    <option value="1" selected>1x</option>
+    <option value="2">2x</option>
+    <option value="5">5x</option>
+  </select>
+  <span id="historical-status">No match loaded</span>
+</div>
+
+<main>
+  <div class="chart-container">
+    <div id="voltage-chart"></div>
+  </div>
+  <div class="chart-container">
+    <div id="rpm-chart"></div>
+  </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/uplot@1.6.7/dist/uPlot.iife.min.js"></script>
+<script>
+"use strict";
+
+// =============================================================================
+// Config
+// =============================================================================
+
+// Must match app/models/telemetry.py: BROWNOUT_VOLTAGE_THRESHOLD.
+// Not sent over the wire: TelemetryFrame.is_brownout is a plain Python
+// @property, not a pydantic @computed_field, so it is excluded from
+// model_dump() and therefore absent from the broadcast JSON payload. The
+// brownout condition is recomputed here from battery_voltage instead.
+// (The historical REST payload *does* include is_brownout -- see
+// app/api/matches.py::_row_to_frame -- but frames are read through the
+// same updateLiveStats() path either way, so this stays the single
+// source of truth for both.)
+const BROWNOUT_THRESHOLD_V = 6.8;
+
+// Rolling window length, in samples, held per series in LIVE mode. Bounds
+// both the memory footprint and the per-frame render cost independent of
+// the server's actual send rate. Historical mode does not use the ring
+// buffers at all -- a fetched match's full frame array is plotted as one
+// static series instead (see loadMatchTelemetry()).
+const WINDOW_SIZE = 750;
+
+// If match_elapsed_ms goes backward by more than this, treat it as a new
+// match rather than jitter, and reset all buffers/series. (Live mode only.)
+const MATCH_RESET_TOLERANCE_S = 0.5;
+
+// A full competition match has up to 6 robots streaming concurrently
+// (3 red + 3 blue) into the same /ws/dashboard fan-out. Every connected
+// robot's frames arrive on ONE socket, interleaved by arrival order --
+// there is no server-side per-client filtering -- so the client demuxes
+// by `team_number` into up to this many independently-buffered channels.
+// Bounded so a runaway number of distinct team_numbers (e.g. a bad actor
+// or a misconfigured simulator) can't grow unbounded Map entries; the
+// 7th+ distinct team's frames are still counted in the global Hz meter
+// but dropped before allocating ring buffers for them.
+const MAX_LIVE_CHANNELS = 6;
+
+const WS_URL = `ws://${location.host}/ws/dashboard`;
+const RECONNECT_INITIAL_MS = 500;
+const RECONNECT_MAX_MS = 8000;
+
+const SERIES_COLORS = ["#38bdf8", "#f97316", "#a78bfa", "#f43f5e", "#22c55e", "#eab308"];
+
+// The 6 alliance-roster slots, in display order, as returned by
+// GET /api/matches -- used to build the team dropdown for whichever match
+// is currently selected.
+const ROSTER_SLOTS = [
+  { field: "red_1_team", alliance: "red" },
+  { field: "red_2_team", alliance: "red" },
+  { field: "red_3_team", alliance: "red" },
+  { field: "blue_1_team", alliance: "blue" },
+  { field: "blue_2_team", alliance: "blue" },
+  { field: "blue_3_team", alliance: "blue" },
+];
+
+// =============================================================================
+// Ring buffer (LIVE mode only)
+// =============================================================================
+//
+// Fixed-capacity, O(1)-push, typed-array backed. Ingestion (WebSocket
+// onmessage, up to 50/s) only ever calls push(); the O(window) reorder in
+// toArray() runs at most once per animation frame, in the render loop --
+// never on the network callback path.
+
+class RingBuffer {
+  constructor(size) {
+    this.size = size;
+    this.buf = new Float64Array(size);
+    this.head = 0;
+    this.count = 0;
+  }
+
+  push(value) {
+    this.buf[this.head] = value;
+    this.head = (this.head + 1) % this.size;
+    if (this.count < this.size) this.count++;
+  }
+
+  clear() {
+    this.head = 0;
+    this.count = 0;
+  }
+
+  toArray() {
+    if (this.count < this.size) {
+      return Array.from(this.buf.subarray(0, this.count));
+    }
+    const out = new Float64Array(this.size);
+    out.set(this.buf.subarray(this.head), 0);
+    out.set(this.buf.subarray(0, this.head), this.size - this.head);
+    return Array.from(out);
+  }
+}
+
+// =============================================================================
+// State
+// =============================================================================
+
+// --- mode -------------------------------------------------------------------
+// 'live'       : ws frames drive ring-buffer charts, as before.
+// 'historical' : a fetched match+team's full frame array drives static
+//                charts, scrubbed by the playback transport.
+let mode = "live";
+
+// --- live mode ------------------------------------------------------------
+//
+// One "channel" per distinct team_number seen on the dashboard socket.
+// Every channel gets its own ring buffers so 6 robots streaming
+// concurrently never overwrite each other's data -- only the currently
+// *active* channel is rendered (see renderLive()), but all connected
+// channels keep buffering in the background so switching the dropdown
+// is an instant redraw from already-held data, not a re-subscribe.
+//
+// channel shape: { timeBuf, voltageBuf, motorIds, motorBufs, lastElapsedS,
+//                   framesInLastSecond, lastVoltage, lastElapsedSStat }
+const liveChannels = new Map();   // team_number (number) -> channel
+let activeTeam = null;            // team_number currently rendered, or null if none yet
+
+let renderScheduled = false;
+let framesInLastSecond = 0;       // GLOBAL across all channels -- the true ingest rate
+// Rough main-thread cost of the WS onmessage handler itself (JSON.parse +
+// demux + buffer push), summed per second. This is the number that would
+// reveal event-loop starvation building up under 300Hz before frame
+// drops or a visibly laggy UI would -- see the "Ingest Load" stat.
+let onmessageBusyMsThisSecond = 0;
+
+function makeChannel(teamNumber) {
+  return {
+    teamNumber,
+    timeBuf: new RingBuffer(WINDOW_SIZE),
+    voltageBuf: new RingBuffer(WINDOW_SIZE),
+    motorIds: null,
+    motorBufs: {},
+    lastElapsedS: -Infinity,
+    framesInLastSecond: 0,
+    lastFrame: null,
+  };
+}
+
+// --- shared chart instances (re-populated differently per mode) ---------
+let voltagePlot = null;
+let rpmPlot = null;
+
+// --- historical mode ------------------------------------------------------
+let matches = [];             // GET /api/matches results, cached for the dropdowns
+let currentMatchId = null;    // currently selected match (string, matches <option value>)
+let historicalFrames = [];    // full frame array for the selected match+team, ascending by sequence_num
+let historicalTimesS = [];    // parallel array: match_elapsed_ms / 1000, ascending (binary-search key)
+let historicalMotorIds = null;
+
+const playback = {
+  playing: false,
+  speed: 1,
+  virtualElapsedMs: 0,   // position along the match timeline, drives the scrubber + stats
+  rafHandle: null,
+  lastRafTs: null,
+};
+
+// =============================================================================
+// DOM helpers
+// =============================================================================
+
+const el = (id) => document.getElementById(id);
+
+function setConnBadge(state) {
+  const badge = el("conn-badge");
+  const map = {
+    connecting: ["CONNECTING", "badge-warn"],
+    connected: ["CONNECTED", "badge-ok"],
+    disconnected: ["DISCONNECTED", "badge-danger"],
+    historical: ["HISTORICAL", "badge-dim"],
+  };
+  const [text, cls] = map[state] || ["--", "badge-dim"];
+  badge.textContent = text;
+  badge.className = "badge " + cls;
+}
+
+function updateLiveStats(frame, elapsedS) {
+  const v = frame.hardware.power.battery_voltage;
+  el("voltage-value").textContent = v.toFixed(2);
+  el("elapsed-value").textContent = elapsedS.toFixed(1);
+  el("seq-value").textContent = frame.sequence_num;
+
+  const brownout = v < BROWNOUT_THRESHOLD_V;
+  const badge = el("brownout-badge");
+  badge.textContent = brownout ? "BROWNOUT" : "NOMINAL";
+  badge.className = "badge " + (brownout ? "badge-danger" : "badge-ok");
+}
+
+function chartWidth() {
+  const container = document.querySelector(".chart-container");
+  return Math.max(400, container.clientWidth - 24);
+}
+
+// =============================================================================
+// Charts
+// =============================================================================
+
+function drawBrownoutThreshold(u) {
+  const y = u.valToPos(BROWNOUT_THRESHOLD_V, "y", true);
+  const ctx = u.ctx;
+  ctx.save();
+  ctx.strokeStyle = "#ef4444";
+  ctx.setLineDash([6, 4]);
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(u.bbox.left, y);
+  ctx.lineTo(u.bbox.left + u.bbox.width, y);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function buildVoltagePlot() {
+  const opts = {
+    title: "Battery Voltage",
+    width: chartWidth(),
+    height: 260,
+    series: [
+      {},
+      { label: "Voltage (V)", stroke: "#22c55e", width: 1.5, points: { show: false } },
+    ],
+    scales: { x: { time: false }, y: { range: [0, 14] } },
+    axes: [
+      { label: "t (s, match-elapsed)" },
+      { label: "V" },
+    ],
+    cursor: { drag: { x: false, y: false } },
+    hooks: { draw: [drawBrownoutThreshold] },
+  };
+  voltagePlot = new uPlot(opts, [[], []], el("voltage-chart"));
+}
+
+function buildRpmPlot(ids) {
+  if (rpmPlot) {
+    rpmPlot.destroy();
+    rpmPlot = null;
+  }
+  const series = [{}].concat(
+    ids.map((id, i) => ({
+      label: id,
+      stroke: SERIES_COLORS[i % SERIES_COLORS.length],
+      width: 1.5,
+      points: { show: false },
+    }))
+  );
+  const opts = {
+    title: "Motor RPM",
+    width: chartWidth(),
+    height: 260,
+    series: series,
+    scales: { x: { time: false } },
+    axes: [
+      { label: "t (s, match-elapsed)" },
+      { label: "RPM" },
+    ],
+    cursor: { drag: { x: false, y: false } },
+  };
+  const initialData = [[]].concat(ids.map(() => []));
+  rpmPlot = new uPlot(opts, initialData, el("rpm-chart"));
+}
+
+function scheduleRender() {
+  if (renderScheduled) return;
+  renderScheduled = true;
+  requestAnimationFrame(renderLive);
+}
+
+function renderLive() {
+  renderScheduled = false;
+  const ch = activeTeam !== null ? liveChannels.get(activeTeam) : null;
+  if (!ch) return;
+  const xs = ch.timeBuf.toArray();
+  voltagePlot.setData([xs, ch.voltageBuf.toArray()]);
+  if (rpmPlot && ch.motorIds) {
+    const series = ch.motorIds.map((id) => ch.motorBufs[id].toArray());
+    rpmPlot.setData([xs].concat(series));
+  }
+}
+
+window.addEventListener("resize", () => {
+  const w = chartWidth();
+  if (voltagePlot) voltagePlot.setSize({ width: w, height: 260 });
+  if (rpmPlot) rpmPlot.setSize({ width: w, height: 260 });
+});
+
+// =============================================================================
+// Live frame handling
+// =============================================================================
+
+function resetLiveBuffers() {
+  liveChannels.clear();
+  activeTeam = null;
+  resetLiveChannelSelect();
+  if (rpmPlot) {
+    rpmPlot.destroy();
+    rpmPlot = null;
+  }
+}
+
+// Adds `teamNumber` to the live channel dropdown if it isn't already
+// there. Called at most once per newly-discovered team, not per frame --
+// the hot path (handleLiveFrame) only touches the DOM when a channel is
+// actually new, never on every one of the 300 msgs/sec.
+function addLiveChannelOption(teamNumber) {
+  const select = el("live-channel-select");
+  if (!select) return;
+  const value = String(teamNumber);
+  if ([...select.options].some((o) => o.value === value)) return;
+  const opt = document.createElement("option");
+  opt.value = value;
+  opt.textContent = `Team ${teamNumber}`;
+  select.appendChild(opt);
+  select.disabled = false;
+}
+
+function resetLiveChannelSelect() {
+  const select = el("live-channel-select");
+  if (!select) return;
+  select.innerHTML = '<option value="">--</option>';
+  select.disabled = true;
+}
+
+function switchActiveChannel(teamNumber) {
+  activeTeam = teamNumber;
+  const ch = liveChannels.get(teamNumber);
+  if (!ch) return;
+  // Motor set is assumed identical across robots (same schema), but
+  // rebuilding the RPM plot on channel switch is cheap (destroy + one
+  // setData) and correct even if it isn't, so don't assume it here.
+  buildRpmPlot(ch.motorIds || []);
+  if (ch.lastFrame) updateLiveStats(ch.lastFrame, ch.lastElapsedS);
+  scheduleRender();
+}
+
+// Routes one already-JSON.parsed frame to its channel's buffers. Never
+// touches uPlot directly -- that only happens in renderLive(), batched
+// once per animation frame regardless of how many of the 300 msgs/sec
+// belong to the currently active channel.
+function handleLiveFrame(frame) {
+  const teamNumber = frame.team_number;
+  const elapsedS = frame.match_elapsed_ms / 1000;
+
+  let ch = liveChannels.get(teamNumber);
+  if (!ch) {
+    if (liveChannels.size >= MAX_LIVE_CHANNELS) return; // see MAX_LIVE_CHANNELS
+    ch = makeChannel(teamNumber);
+    liveChannels.set(teamNumber, ch);
+    addLiveChannelOption(teamNumber);
+    if (activeTeam === null) switchActiveChannel(teamNumber); // auto-select the first robot seen
+  }
+
+  if (elapsedS < ch.lastElapsedS - MATCH_RESET_TOLERANCE_S) {
+    // This channel's own match restarted (e.g. simulator re-run) --
+    // reset only this channel, not every other robot currently streaming.
+    liveChannels.set(teamNumber, makeChannel(teamNumber));
+    ch = liveChannels.get(teamNumber);
+  }
+  ch.lastElapsedS = elapsedS;
+  ch.framesInLastSecond++;
+  ch.lastFrame = frame;
+
+  if (ch.motorIds === null) {
+    ch.motorIds = frame.hardware.motors.map((m) => m.motor_id);
+    ch.motorIds.forEach((id) => {
+      ch.motorBufs[id] = new RingBuffer(WINDOW_SIZE);
+    });
+    if (teamNumber === activeTeam) buildRpmPlot(ch.motorIds);
+  }
+
+  ch.timeBuf.push(elapsedS);
+  ch.voltageBuf.push(frame.hardware.power.battery_voltage);
+
+  const rpmById = {};
+  for (const m of frame.hardware.motors) rpmById[m.motor_id] = m.rpm;
+  for (const id of ch.motorIds) {
+    // A motor present in the first frame but absent from a later one
+    // (should not happen mid-match) is plotted as a gap rather than
+    // silently reindexing the series.
+    ch.motorBufs[id].push(Object.prototype.hasOwnProperty.call(rpmById, id) ? rpmById[id] : NaN);
+  }
+
+  if (teamNumber === activeTeam) {
+    updateLiveStats(frame, elapsedS);
+    scheduleRender();
+  }
+}
+
+// =============================================================================
+// WebSocket connection (with backoff reconnect)
+// =============================================================================
+
+let reconnectDelayMs = RECONNECT_INITIAL_MS;
+
+function connect() {
+  setConnBadge("connecting");
+  const ws = new WebSocket(WS_URL);
+
+  ws.onopen = () => {
+    if (mode === "live") setConnBadge("connected");
+    reconnectDelayMs = RECONNECT_INITIAL_MS;
+  };
+
+  ws.onmessage = (event) => {
+    // The socket stays open in historical mode too (simplest way to keep
+    // LIVE ready to resume instantly), but incoming frames are ignored so
+    // they can't bleed into the historical charts/stats.
+    if (mode !== "live") return;
+
+    // Measures this handler's own main-thread cost (JSON.parse + demux +
+    // ring-buffer push), summed per second below into the "Ingest Load"
+    // stat -- the number that would show event-loop starvation building
+    // up under 300Hz combined load before frames visibly start lagging.
+    const t0 = performance.now();
+
+    framesInLastSecond++;
+    let frame;
+    try {
+      frame = JSON.parse(event.data);
+    } catch (err) {
+      onmessageBusyMsThisSecond += performance.now() - t0;
+      return;
+    }
+    // Only plottable telemetry frames have this shape; ignore anything else
+    // the dashboard socket might ever be sent (e.g. a future status message).
+    if (!frame || !frame.hardware || !frame.hardware.power || !frame.hardware.motors
+        || typeof frame.team_number !== "number") {
+      onmessageBusyMsThisSecond += performance.now() - t0;
+      return;
+    }
+    handleLiveFrame(frame);
+    onmessageBusyMsThisSecond += performance.now() - t0;
+  };
+
+  ws.onclose = () => {
+    if (mode === "live") setConnBadge("disconnected");
+    setTimeout(connect, reconnectDelayMs);
+    reconnectDelayMs = Math.min(reconnectDelayMs * 2, RECONNECT_MAX_MS);
+  };
+
+  ws.onerror = () => {
+    ws.close();
+  };
+}
+
+setInterval(() => {
+  if (mode === "live") {
+    el("hz-value").textContent = framesInLastSecond.toFixed(0);
+    // Ingest Load: % of the last second this tab's main thread spent
+    // inside the WS onmessage handler across ALL channels combined (not
+    // just the active one -- every channel still parses + buffers).
+    // Sustained values approaching 100% mean the render loop (rAF) and
+    // any user interaction are starting to queue behind message
+    // handling; that's the frontend-side signal to widen batching (e.g.
+    // coalesce N wire messages into one handleLiveFrame call server-side)
+    // rather than a dashboard-only fix.
+    const loadPct = Math.min(100, (onmessageBusyMsThisSecond / 1000) * 100);
+    const loadEl = el("ingest-load-value");
+    if (loadEl) loadEl.textContent = loadPct.toFixed(0);
+
+    const channelEl = el("channels-value");
+    if (channelEl) channelEl.textContent = String(liveChannels.size);
+  } else {
+    el("hz-value").textContent = "--";
+  }
+  framesInLastSecond = 0;
+  onmessageBusyMsThisSecond = 0;
+  for (const ch of liveChannels.values()) ch.framesInLastSecond = 0;
+}, 1000);
+
+// =============================================================================
+// Historical: match catalog + team roster
+// =============================================================================
+
+async function loadMatchCatalog() {
+  const select = el("match-select");
+  try {
+    const res = await fetch("/api/matches");
+    if (!res.ok) throw new Error(`GET /api/matches -> ${res.status}`);
+    matches = await res.json();
+  } catch (err) {
+    el("historical-status").textContent = "Failed to load match list";
+    console.error("loadMatchCatalog failed:", err);
+    return;
+  }
+
+  // Rebuild options (keep the placeholder first).
+  select.innerHTML = '<option value="">Select a match&hellip;</option>';
+  for (const m of matches) {
+    const opt = document.createElement("option");
+    opt.value = String(m.match_id);
+    opt.textContent = `${m.event_key} ${m.match_type} Q${m.match_number} (#${m.match_id}, ${m.status})`;
+    select.appendChild(opt);
+  }
+}
+
+// Populates #team-select with the 6 roster slots for `match`, coloring
+// each <option> by alliance (red/blue) so the closed-dropdown border
+// accent (see #team-select.alliance-red/-blue in <style>) and the open
+// dropdown's option list agree visually. Does not itself trigger a fetch.
+function populateTeamSelect(match) {
+  const select = el("team-select");
+  select.innerHTML = "";
+
+  for (const slot of ROSTER_SLOTS) {
+    const teamNumber = match[slot.field];
+    const opt = document.createElement("option");
+    opt.value = String(teamNumber);
+    opt.dataset.alliance = slot.alliance;
+    opt.textContent = `${slot.alliance === "red" ? "R" : "B"} \u00B7 ${teamNumber}`;
+    opt.style.color = slot.alliance === "red" ? "var(--red-alliance)" : "var(--blue-alliance)";
+    select.appendChild(opt);
+  }
+  select.disabled = false;
+}
+
+function setTeamSelectAllianceAccent(alliance) {
+  const select = el("team-select");
+  select.classList.remove("alliance-red", "alliance-blue");
+  if (alliance === "red") select.classList.add("alliance-red");
+  if (alliance === "blue") select.classList.add("alliance-blue");
+}
+
+// =============================================================================
+// Historical: fetch + static chart population
+// =============================================================================
+
+function resetHistoricalState() {
+  stopPlayback();
+  historicalFrames = [];
+  historicalTimesS = [];
+  historicalMotorIds = null;
+  playback.virtualElapsedMs = 0;
+
+  el("scrubber").max = "0";
+  el("scrubber").value = "0";
+  el("scrubber").disabled = true;
+  el("play-pause-btn").disabled = true;
+  el("play-pause-btn").textContent = "\u25B6"; // ▶
+  el("scrub-time-label").textContent = "--.- / --.- s";
+}
+
+async function loadMatchTelemetry(matchId, teamNumber, options = {}) {
+  // preserveElapsedMs: true when switching robots *within the same match*
+  // (the team dropdown) -- the whole point is to land on the same instant
+  // for the newly-selected robot so the alliance can be compared frame-for-
+  // frame. false for a fresh match pick (the match dropdown), where there
+  // is no "same instant" to preserve and starting at t=0 is the sane
+  // default. Captured *before* resetHistoricalState() below, since that
+  // function stops playback and would otherwise clobber both values.
+  const preserveElapsedMs = options.preserveElapsedMs === true;
+  const priorElapsedMs = playback.virtualElapsedMs;
+  const wasPlaying = playback.playing;
+
+  resetHistoricalState();
+  el("historical-status").textContent = "Loading telemetry\u2026";
+
+  let payload;
+  try {
+    const url = `/api/matches/${matchId}/telemetry?team_number=${encodeURIComponent(teamNumber)}`;
+    const res = await fetch(url);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(`GET ${url} -> ${res.status} ${body.detail || ""}`);
+    }
+    payload = await res.json();
+  } catch (err) {
+    el("historical-status").textContent = "Failed to load telemetry";
+    console.error("loadMatchTelemetry failed:", err);
+    return;
+  }
+
+  historicalFrames = payload.frames || [];
+  setTeamSelectAllianceAccent(payload.alliance);
+
+  if (historicalFrames.length === 0) {
+    el("historical-status").textContent = `Match #${matchId}, team ${teamNumber}: no telemetry recorded`;
+    return;
+  }
+
+  historicalTimesS = historicalFrames.map((f) => f.match_elapsed_ms / 1000);
+  historicalMotorIds = historicalFrames[0].hardware.motors.map((m) => m.motor_id);
+
+  // Full-range static series -- unlike live mode, this bypasses the ring
+  // buffers entirely: the whole match is already in memory (capped by the
+  // `downsample` query param on the fetch, if the caller wants fewer
+  // points), so there is nothing to windowed-buffer.
+  const voltageSeries = historicalFrames.map((f) => f.hardware.power.battery_voltage);
+  voltagePlot.setData([historicalTimesS, voltageSeries]);
+
+  buildRpmPlot(historicalMotorIds);
+  const rpmSeries = historicalMotorIds.map((id) =>
+    historicalFrames.map((f) => {
+      const m = f.hardware.motors.find((mm) => mm.motor_id === id);
+      return m ? m.rpm : NaN;
+    })
+  );
+  rpmPlot.setData([historicalTimesS].concat(rpmSeries));
+
+  const scrubber = el("scrubber");
+  scrubber.max = String(historicalFrames.length - 1);
+  scrubber.value = "0";
+  scrubber.disabled = false;
+  el("play-pause-btn").disabled = false;
+
+  // seekToVirtualElapsedMs() clamps to this robot's own [firstMs, lastMs],
+  // so re-seeking to a position captured from a different robot's frame
+  // array is safe even if that robot's telemetry starts/ends a few ticks
+  // off from the one just switched away from.
+  const targetElapsedMs = preserveElapsedMs
+    ? priorElapsedMs
+    : historicalFrames[0].match_elapsed_ms;
+  seekToVirtualElapsedMs(targetElapsedMs);
+
+  // Only a same-match team switch resumes playback -- picking a new match
+  // always starts paused at t=0, matching the "no same instant to
+  // preserve" reasoning above.
+  if (preserveElapsedMs && wasPlaying) {
+    startPlayback();
+  }
+
+  el("historical-status").textContent =
+    `Match #${matchId}: team ${payload.team_number} (${payload.alliance}), ${historicalFrames.length} frames`;
+}
+
+// =============================================================================
+// Historical: playback transport
+// =============================================================================
+//
+// Playback is driven by a single "virtual elapsed ms" clock rather than by
+// literally stepping the frame index once per animation frame. This keeps
+// speed changes and downsampled (unevenly-dense) frame arrays behaving
+// correctly: each rAF tick advances the clock by (real dt * speed), then a
+// binary search over historicalTimesS finds the frame that clock position
+// now falls in -- so playback speed is defined in match-time, not in
+// frames-per-render-tick.
+
+function findFrameIndexForElapsedS(elapsedS) {
+  // Binary search for the last index whose time is <= elapsedS.
+  let lo = 0;
+  let hi = historicalTimesS.length - 1;
+  if (elapsedS <= historicalTimesS[0]) return 0;
+  if (elapsedS >= historicalTimesS[hi]) return hi;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (historicalTimesS[mid] <= elapsedS) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo;
+}
+
+function seekToVirtualElapsedMs(elapsedMs) {
+  if (historicalFrames.length === 0) return;
+
+  const firstMs = historicalFrames[0].match_elapsed_ms;
+  const lastMs = historicalFrames[historicalFrames.length - 1].match_elapsed_ms;
+  const clamped = Math.min(Math.max(elapsedMs, firstMs), lastMs);
+  playback.virtualElapsedMs = clamped;
+
+  const idx = findFrameIndexForElapsedS(clamped / 1000);
+  const frame = historicalFrames[idx];
+
+  updateLiveStats(frame, clamped / 1000);
+
+  el("scrubber").value = String(idx);
+  el("scrub-time-label").textContent =
+    `${(clamped / 1000).toFixed(1)} / ${(lastMs / 1000).toFixed(1)} s`;
+
+  // Move the chart's crosshair to the playback position on both charts --
+  // this is the "scrubber handle across the time axis" the transport
+  // drives, without re-calling setData() (the full series is already
+  // rendered once in loadMatchTelemetry(); moving the cursor is O(1) vs.
+  // O(frame count) for a redraw).
+  const xVal = clamped / 1000;
+  if (voltagePlot) {
+    const left = voltagePlot.valToPos(xVal, "x");
+    voltagePlot.setCursor({ left, top: voltagePlot.bbox.height / 2 });
+  }
+  if (rpmPlot) {
+    const left = rpmPlot.valToPos(xVal, "x");
+    rpmPlot.setCursor({ left, top: rpmPlot.bbox.height / 2 });
+  }
+
+  if (idx >= historicalFrames.length - 1 && playback.playing) {
+    stopPlayback();
+  }
+}
+
+function playbackTick(ts) {
+  if (!playback.playing) return;
+
+  if (playback.lastRafTs === null) playback.lastRafTs = ts;
+  const dtMs = ts - playback.lastRafTs;
+  playback.lastRafTs = ts;
+
+  seekToVirtualElapsedMs(playback.virtualElapsedMs + dtMs * playback.speed);
+
+  if (playback.playing) {
+    playback.rafHandle = requestAnimationFrame(playbackTick);
+  }
+}
+
+function startPlayback() {
+  if (historicalFrames.length === 0 || playback.playing) return;
+
+  const lastMs = historicalFrames[historicalFrames.length - 1].match_elapsed_ms;
+  // Restart from the beginning if already at (or past) the end.
+  if (playback.virtualElapsedMs >= lastMs) {
+    playback.virtualElapsedMs = historicalFrames[0].match_elapsed_ms;
+  }
+
+  playback.playing = true;
+  playback.lastRafTs = null;
+  el("play-pause-btn").textContent = "\u23F8"; // ⏸
+  playback.rafHandle = requestAnimationFrame(playbackTick);
+}
+
+function stopPlayback() {
+  playback.playing = false;
+  if (playback.rafHandle !== null) {
+    cancelAnimationFrame(playback.rafHandle);
+    playback.rafHandle = null;
+  }
+  el("play-pause-btn").textContent = "\u25B6"; // ▶
+}
+
+// =============================================================================
+// Mode switching
+// =============================================================================
+
+function resetTeamSelect() {
+  const select = el("team-select");
+  select.innerHTML = '<option value="">--</option>';
+  select.disabled = true;
+  select.classList.remove("alliance-red", "alliance-blue");
+}
+
+function enterLiveMode() {
+  mode = "live";
+  stopPlayback();
+
+  el("mode-live-btn").classList.add("active");
+  el("mode-historical-btn").classList.remove("active");
+  el("match-select").disabled = true;
+  resetTeamSelect();
+  document.getElementById("playback-bar").classList.remove("visible");
+
+  resetLiveBuffers();
+  buildRpmPlot([]);
+  voltagePlot.setData([[], []]);
+  setConnBadge("connecting");
+  el("brownout-badge").textContent = "--";
+  el("brownout-badge").className = "badge badge-dim";
+}
+
+function enterHistoricalMode() {
+  mode = "historical";
+  el("mode-historical-btn").classList.add("active");
+  el("mode-live-btn").classList.remove("active");
+  document.getElementById("playback-bar").classList.add("visible");
+  el("match-select").disabled = false;
+  el("live-channel-select").disabled = true;
+  setConnBadge("historical");
+
+  if (matches.length === 0) {
+    loadMatchCatalog();
+  }
+}
+
+el("mode-live-btn").addEventListener("click", () => {
+  if (mode !== "live") enterLiveMode();
+});
+el("mode-historical-btn").addEventListener("click", () => {
+  if (mode !== "historical") enterHistoricalMode();
+});
+
+// Selecting a match populates the team dropdown from that match's roster
+// (already present in the cached `matches` list -- no extra request) and
+// defaults to red_1_team so a match pick always yields a chart immediately;
+// the user can then flip through the other 5 robots via the team dropdown.
+el("match-select").addEventListener("change", (ev) => {
+  const matchId = ev.target.value;
+  currentMatchId = matchId || null;
+
+  if (!matchId) {
+    resetTeamSelect();
+    resetHistoricalState();
+    el("historical-status").textContent = "No match loaded";
+    return;
+  }
+
+  const match = matches.find((m) => String(m.match_id) === String(matchId));
+  if (!match) {
+    el("historical-status").textContent = "Selected match not found in catalog";
+    return;
+  }
+
+  populateTeamSelect(match);
+  const defaultTeam = match.red_1_team;
+  el("team-select").value = String(defaultTeam);
+  loadMatchTelemetry(matchId, defaultTeam);
+});
+
+el("live-channel-select").addEventListener("change", (ev) => {
+  if (mode !== "live" || !ev.target.value) return;
+  switchActiveChannel(Number(ev.target.value));
+});
+
+el("team-select").addEventListener("change", (ev) => {
+  if (!currentMatchId || !ev.target.value) return;
+  // Same match, different robot: land on the same match_elapsed_ms so the
+  // alliance can be compared at the exact same instant rather than
+  // snapping back to t=0.
+  loadMatchTelemetry(currentMatchId, Number(ev.target.value), { preserveElapsedMs: true });
+});
+
+el("play-pause-btn").addEventListener("click", () => {
+  if (playback.playing) {
+    stopPlayback();
+  } else {
+    startPlayback();
+  }
+});
+
+el("scrubber").addEventListener("input", (ev) => {
+  // Manual scrubbing pauses playback -- otherwise the rAF loop would fight
+  // the user's drag on the very next tick.
+  stopPlayback();
+  const idx = Number(ev.target.value);
+  const frame = historicalFrames[idx];
+  if (frame) seekToVirtualElapsedMs(frame.match_elapsed_ms);
+});
+
+el("speed-select").addEventListener("change", (ev) => {
+  playback.speed = Number(ev.target.value);
+});
+
+// =============================================================================
+// Init
+// =============================================================================
+
+buildVoltagePlot();
+buildRpmPlot([]);
+connect();
+
+</script>
+</body>
+</html>
